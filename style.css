@@ -305,7 +305,9 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 22px 36px;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px 28px;
   border-bottom: 1px solid var(--border-subtle);
   background-color: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(12px);
@@ -315,13 +317,18 @@ body {
   box-shadow: 0 1px 6px rgba(10, 41, 30, 0.03);
 }
 
+.topbar-left {
+  min-width: 0;
+}
+
 .breadcrumbs {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
+  white-space: nowrap;
 }
 
 .breadcrumbs .separator {
@@ -335,50 +342,55 @@ body {
 
 .page-title {
   font-family: var(--font-heading);
-  font-size: 1.55rem;
+  font-size: 1.38rem;
   font-weight: 800;
   color: var(--text-heading);
   letter-spacing: -0.3px;
+  line-height: 1.25;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .live-clock {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background-color: var(--green-sage-bg);
   border: 1px solid var(--green-sage-border);
-  padding: 8px 14px;
+  padding: 7px 12px;
   border-radius: 8px;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   color: var(--green-forest);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .live-clock svg {
   stroke: var(--green-forest);
+  flex-shrink: 0;
 }
 
 /* Realtime Live Sync Indicator */
 .live-sync-indicator {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: rgba(16, 185, 129, 0.08);
   border: 1px solid rgba(16, 185, 129, 0.28);
-  padding: 8px 14px;
+  padding: 7px 12px;
   border-radius: 8px;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: #065f46;
   cursor: pointer;
   transition: all 0.25s ease;
   user-select: none;
+  white-space: nowrap;
 }
 
 .live-sync-indicator:hover {
@@ -433,16 +445,18 @@ body {
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
+  gap: 6px;
+  padding: 8px 14px;
   border-radius: 8px;
   font-family: var(--font-body);
-  font-size: 0.88rem;
+  font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
   transition: var(--transition);
   border: none;
   text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-primary {
@@ -479,30 +493,39 @@ body {
    3. KPI CARDS WIDGETS
    ========================================================================== */
 .dashboard-body {
-  padding: 32px 36px 60px;
+  padding: 26px 28px 56px;
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 28px;
 }
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 18px;
+}
+
+#view-finance .kpi-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .kpi-card {
   background: var(--bg-card);
   border: 1px solid var(--border-card);
   border-radius: 16px;
-  padding: 24px;
+  padding: 20px;
   display: flex;
   align-items: flex-start;
-  gap: 18px;
+  gap: 14px;
   transition: var(--transition);
   position: relative;
   overflow: hidden;
   box-shadow: var(--shadow-sm);
+}
+
+.card-content {
+  min-width: 0;
+  flex: 1;
 }
 
 .kpi-card::after {
@@ -552,11 +575,14 @@ body {
 
 .card-value {
   font-family: var(--font-heading);
-  font-size: 1.55rem;
+  font-size: clamp(1.12rem, 1.35vw, 1.42rem);
   font-weight: 800;
   color: var(--text-heading);
-  line-height: 1.2;
+  line-height: 1.25;
   margin-bottom: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card-value.text-warning {
@@ -719,20 +745,21 @@ body {
   background-color: var(--green-forest);
   color: #f0f8f4;
   font-weight: 700;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   text-transform: uppercase;
-  letter-spacing: 0.8px;
-  padding: 14px 18px;
+  letter-spacing: 0.6px;
+  padding: 12px 14px;
   text-align: left;
   border-bottom: 2px solid var(--green-deep);
   white-space: nowrap;
 }
 
 .modern-table td {
-  padding: 16px 18px;
+  padding: 13px 14px;
   border-bottom: 1px solid #edf4f0;
   vertical-align: middle;
   background-color: #ffffff;
+  font-size: 0.84rem;
 }
 
 .modern-table tbody tr {
@@ -777,7 +804,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-width: 140px;
+  min-width: 110px;
 }
 
 .stock-numbers {
@@ -852,12 +879,14 @@ body {
   background-color: var(--green-sage-bg);
   color: var(--green-forest);
   border: 1px solid var(--border-highlight);
-  padding: 6px 14px;
+  padding: 6px 11px;
   border-radius: 6px;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   cursor: pointer;
   transition: var(--transition);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-action-po:hover {
@@ -1311,13 +1340,21 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 7px 0;
+  gap: 12px;
+  padding: 8px 0;
   font-size: 0.85rem;
   color: var(--text-muted);
+  border-bottom: 1px dashed rgba(20, 83, 45, 0.1);
+}
+
+.line-item:last-child {
+  border-bottom: none;
 }
 
 .line-item strong {
   color: var(--text-heading);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .line-total {
@@ -1541,16 +1578,22 @@ body {
 /* ==========================================================================
    9. RESPONSIVE DESIGN
    ========================================================================== */
+@media (max-width: 1180px) {
+  #view-finance .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1024px) {
   .sidebar { width: 220px; }
   .dashboard-body { padding: 24px 20px; }
-  .topbar { padding: 18px 20px; }
+  .topbar { padding: 16px 20px; }
 }
 
 @media (max-width: 768px) {
   .app-layout { flex-direction: column; }
   .sidebar { width: 100%; border-right: none; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
-  .kpi-grid { grid-template-columns: 1fr; }
+  .kpi-grid, #view-finance .kpi-grid { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; align-items: flex-start; gap: 14px; }
   .topbar-right { width: 100%; justify-content: space-between; }
   .summary-columns-grid { grid-template-columns: 1fr; }

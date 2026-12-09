@@ -6,8 +6,9 @@ node_modules/
 .env.local
 .env.*.local
 
-# Vercel
+# Vercel & Generated Static Build Output
 .vercel
+public/
 
 # Database
 *.sqlite
