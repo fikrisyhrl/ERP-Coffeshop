@@ -1,5 +1,6 @@
 const { Op } = require('sequelize');
 const Barang = require('../models/Barang');
+const { isPostgres } = require('../config/database');
 
 /**
  * Controller untuk mengelola Master Barang (Inventory)
@@ -17,8 +18,9 @@ const barangController = {
       const whereClause = {};
 
       if (search) {
+        const searchOp = isPostgres ? Op.iLike : Op.like;
         whereClause.nama_barang = {
-          [Op.like]: `%${search}%`
+          [searchOp]: `%${search}%`
         };
       }
 

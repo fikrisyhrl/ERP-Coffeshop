@@ -1,6 +1,7 @@
 const accountingService = require('../services/accountingService');
 const procurementService = require('../services/procurementService');
 const {
+  sequelize,
   ChartOfAccount,
   JournalEntry,
   JournalEntryLine,
@@ -417,9 +418,10 @@ const accountingController = {
         order: [['created_at', 'DESC']]
       });
 
-      // Jika database belum memiliki invoice sama sekali, auto-generate dari PO yang ada
+      // Jika database belum memiliki invoice sama sekali, auto-generate hanya dari PO yang sudah disetujui/diproses
       if (invoices.length === 0 && (!status || status === 'ALL')) {
         const poList = await PurchaseOrder.findAll({
+          where: { status: ['CONFIRMED', 'PARTIALLY_RECEIVED', 'COMPLETED'] },
           include: [{ model: Supplier, as: 'supplier' }]
         });
         if (poList.length > 0) {
@@ -526,10 +528,11 @@ const accountingController = {
 
   /**
    * PATCH /api/finance/invoices/:id/bayar
-   * Tim Finance memproses pembayaran invoice tagihan barang
+   * Tim Finance memproses pembayaran invoice tagihan barang secara atomik (sequelize.transaction)
    * Otomatis memotong saldo kas/bank dan mencatat di Jurnal Pengeluaran Kas
    */
   bayarInvoice: async (req, res, next) => {
+    const t = await sequelize.transaction();
     try {
       const { id } = req.params;
       const {
@@ -539,68 +542,115 @@ const accountingController = {
         catatan = ''
       } = req.body || {};
 
+      // Kunci baris invoice tanpa join agar kompatibel dengan PostgreSQL FOR UPDATE
       const invoice = await PurchaseInvoice.findByPk(id, {
-        include: [
-          { model: PurchaseOrder, as: 'purchase_order' },
-          { model: Supplier, as: 'supplier' }
-        ]
+        transaction: t,
+        lock: t.LOCK.UPDATE
       });
 
       if (!invoice) {
+        await t.rollback();
         return res.status(404).json({ success: false, message: 'Invoice tidak ditemukan' });
       }
 
       if (invoice.status_pembayaran === 'PAID') {
+        await t.rollback();
         return res.status(400).json({ success: false, message: 'Invoice ini sudah lunas dibayarkan sebelumnya' });
       }
+
+      const purchaseOrder = invoice.po_id
+        ? await PurchaseOrder.findByPk(invoice.po_id, { transaction: t })
+        : null;
+      const supplier = invoice.supplier_id
+        ? await Supplier.findByPk(invoice.supplier_id, { transaction: t })
+        : null;
 
       invoice.status_pembayaran = 'PAID';
       invoice.metode_pembayaran = metode_pembayaran;
       invoice.tanggal_bayar = new Date();
       invoice.dibayar_oleh = dibayar_oleh;
       if (catatan) invoice.catatan = catatan;
-      await invoice.save();
+      await invoice.save({ transaction: t });
 
-      // Buat entri Jurnal Pembayaran Invoice Otomatis
-      // Debet: Hutang Usaha (akun 4 / 2-1001)
-      // Kredit: Kas Toko (akun 1) atau Bank BCA (akun 2)
-      const kasAkunId = parseInt(akun_kas_id) === 1 ? 1 : 2;
+      // Resolusi dinamis Chart of Accounts (tanpa hardcoded ID)
+      // Debet: Hutang Usaha (2-1001)
+      // Kredit: Kas Toko (1-1001) atau Bank BCA (1-1002)
+      const akunHutang = await accountingService.getOrCreateStandardAccount('2-1001', t);
+
+      let akunKasBank = null;
+      if (akun_kas_id && !isNaN(parseInt(akun_kas_id, 10))) {
+        const parsedId = parseInt(akun_kas_id, 10);
+        // Cek apakah user mengirim id_akun yang sesuai atau kode shorthand 1/2
+        if (parsedId === 1) {
+          akunKasBank = await accountingService.getOrCreateStandardAccount('1-1001', t);
+        } else if (parsedId === 2) {
+          akunKasBank = await accountingService.getOrCreateStandardAccount('1-1002', t);
+        } else {
+          akunKasBank = await ChartOfAccount.findByPk(parsedId, { transaction: t });
+        }
+      }
+      if (!akunKasBank) {
+        const fallbackKode = String(metode_pembayaran).toUpperCase().includes('TUNAI') || String(metode_pembayaran).toUpperCase().includes('KAS') ? '1-1001' : '1-1002';
+        akunKasBank = await accountingService.getOrCreateStandardAccount(fallbackKode, t);
+      }
+
       const nominal = parseFloat(invoice.total_tagihan);
-
       const nomorJurnal = `JV-INV-${Date.now().toString().slice(-6)}`;
-      const jurnalEntry = await JournalEntry.create({
-        nomor_jurnal: nomorJurnal,
-        tanggal_jurnal: new Date(),
-        tipe_referensi: 'PURCHASE_INVOICE',
-        referensi_id: invoice.id_invoice,
-        keterangan: `Pelunasan Invoice #${invoice.nomor_invoice} untuk Supplier ${invoice.supplier?.nama_supplier || ''} (PO #${invoice.purchase_order?.nomor_po || ''})`,
-        total_debet: nominal,
-        total_kredit: nominal,
-        status: 'POSTED'
-      });
 
-      await JournalEntryLine.create({
-        jurnal_id: jurnalEntry.id_jurnal,
-        akun_id: 4, // 2-1001 Hutang Usaha / Supplier
-        debet: nominal,
-        kredit: 0.00,
-        catatan: `Pelunasan hutang supplier ${invoice.supplier?.nama_supplier || ''}`
-      });
+      const jurnalEntry = await JournalEntry.create(
+        {
+          nomor_jurnal: nomorJurnal,
+          tanggal_jurnal: new Date(),
+          tipe_referensi: 'PURCHASE_INVOICE',
+          referensi_id: invoice.id_invoice,
+          keterangan: `Pelunasan Invoice #${invoice.nomor_invoice} untuk Supplier ${supplier?.nama_supplier || ''} (PO #${purchaseOrder?.nomor_po || ''})`,
+          total_debet: nominal,
+          total_kredit: nominal,
+          status: 'POSTED'
+        },
+        { transaction: t }
+      );
 
-      await JournalEntryLine.create({
-        jurnal_id: jurnalEntry.id_jurnal,
-        akun_id: kasAkunId, // 1-1001 Kas Toko atau 1-1002 Bank BCA
-        debet: 0.00,
-        kredit: nominal,
-        catatan: `Pengeluaran ${kasAkunId === 1 ? 'Kas Tunai Toko' : 'Bank BCA'} untuk Invoice #${invoice.nomor_invoice}`
+      await JournalEntryLine.create(
+        {
+          jurnal_id: jurnalEntry.id_jurnal,
+          akun_id: akunHutang.id_akun,
+          debet: nominal,
+          kredit: 0.00,
+          catatan: `Pelunasan hutang supplier ${supplier?.nama_supplier || ''}`
+        },
+        { transaction: t }
+      );
+
+      await JournalEntryLine.create(
+        {
+          jurnal_id: jurnalEntry.id_jurnal,
+          akun_id: akunKasBank.id_akun,
+          debet: 0.00,
+          kredit: nominal,
+          catatan: `Pengeluaran ${akunKasBank.nama_akun} untuk Invoice #${invoice.nomor_invoice}`
+        },
+        { transaction: t }
+      );
+
+      await t.commit();
+
+      const updatedInvoice = await PurchaseInvoice.findByPk(invoice.id_invoice, {
+        include: [
+          { model: PurchaseOrder, as: 'purchase_order' },
+          { model: Supplier, as: 'supplier' }
+        ]
       });
 
       return res.status(200).json({
         success: true,
         message: `Invoice #${invoice.nomor_invoice} berhasil dibayar lunas sebesar Rp ${nominal.toLocaleString('id-ID')}. Saldo kas/bank telah disesuaikan dan tercatat di buku jurnal.`,
-        data: invoice
+        data: updatedInvoice || invoice
       });
     } catch (error) {
+      if (t && !t.finished) {
+        await t.rollback();
+      }
       next(error);
     }
   },

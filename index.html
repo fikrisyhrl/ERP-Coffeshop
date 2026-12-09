@@ -627,15 +627,15 @@
               <div class="card-icon-wrapper kas-bg">📅</div>
               <div class="card-content">
                 <span class="card-label">Tingkat Kehadiran Bln Ini</span>
-                <h3 class="card-value text-safe">96.8%</h3>
-                <span class="trend-sub">Target 24 Hari Kerja</span>
+                <h3 class="card-value text-safe" id="hcm-tingkat-kehadiran">-</h3>
+                <span class="trend-sub" id="hcm-kehadiran-sub">Target 24 Hari Kerja</span>
               </div>
             </div>
             <div class="kpi-card card-warning">
               <div class="card-icon-wrapper warning-bg">⏱️</div>
               <div class="card-content">
                 <span class="card-label">Total Keterlambatan</span>
-                <h3 class="card-value text-warning">35 Menit</h3>
+                <h3 class="card-value text-warning" id="hcm-total-terlambat">0 Menit</h3>
                 <span class="trend-sub">Dipotong Rp 2.000/mnt</span>
               </div>
             </div>
@@ -643,8 +643,8 @@
               <div class="card-icon-wrapper aset-bg">💰</div>
               <div class="card-content">
                 <span class="card-label">Beban Payroll Bulan Ini</span>
-                <h3 class="card-value" id="hcm-total-payroll">Rp 5.030.000</h3>
-                <span class="trend-sub">Slip Gaji Terbit: #1</span>
+                <h3 class="card-value" id="hcm-total-payroll">Rp 0</h3>
+                <span class="trend-sub" id="hcm-payroll-count">Slip Gaji Terbit: 0</span>
               </div>
             </div>
           </div>
@@ -775,17 +775,19 @@
                   <!-- Penerimaan -->
                   <div class="payslip-col">
                     <h5 class="col-title income">A. PENERIMAAN (EARNINGS)</h5>
-                    <div class="line-item">
-                      <span>Gaji Pokok (Head Barista)</span>
-                      <strong id="ps-gaji-pokok">Rp 4.500.000</strong>
-                    </div>
-                    <div class="line-item">
-                      <span>Tunjangan Kehadiran (24/24 hari)</span>
-                      <strong id="ps-tunjangan">Rp 500.000</strong>
-                    </div>
-                    <div class="line-item">
-                      <span>Upah Lembur (4 Jam @ Rp 25.000)</span>
-                      <strong id="ps-lembur">Rp 100.000</strong>
+                    <div id="ps-pendapatan-list">
+                      <div class="line-item">
+                        <span>Gaji Pokok (Head Barista)</span>
+                        <strong id="ps-gaji-pokok">Rp 4.500.000</strong>
+                      </div>
+                      <div class="line-item">
+                        <span>Tunjangan Kehadiran (24/24 hari)</span>
+                        <strong id="ps-tunjangan">Rp 500.000</strong>
+                      </div>
+                      <div class="line-item">
+                        <span>Upah Lembur (4 Jam @ Rp 25.000)</span>
+                        <strong id="ps-lembur">Rp 100.000</strong>
+                      </div>
                     </div>
                     <div class="line-total income">
                       <span>Total Penerimaan Bruto</span>
@@ -796,13 +798,15 @@
                   <!-- Potongan -->
                   <div class="payslip-col">
                     <h5 class="col-title deduction">B. POTONGAN (DEDUCTIONS)</h5>
-                    <div class="line-item">
-                      <span>Potongan Terlambat (35 mnt @ Rp 2.000)</span>
-                      <strong class="text-danger" id="ps-potongan-telat">- Rp 70.000</strong>
-                    </div>
-                    <div class="line-item">
-                      <span>Iuran BPJS Ketenagakerjaan</span>
-                      <strong class="text-danger">Rp 0</strong>
+                    <div id="ps-potongan-list">
+                      <div class="line-item">
+                        <span>Potongan Terlambat (35 mnt @ Rp 2.000)</span>
+                        <strong class="text-danger" id="ps-potongan-telat">- Rp 70.000</strong>
+                      </div>
+                      <div class="line-item">
+                        <span>Iuran BPJS Ketenagakerjaan</span>
+                        <strong class="text-danger">Rp 0</strong>
+                      </div>
                     </div>
                     <div class="line-total deduction">
                       <span>Total Potongan</span>
@@ -824,7 +828,7 @@
                 </div>
 
                 <div class="payslip-footer">
-                  <button class="btn btn-primary" onclick="handleKalkulasiPayroll(1)">⚡ Hitung Ulang Payroll Pegawai Ini</button>
+                  <button class="btn btn-primary" id="btn-recalculate-payroll" onclick="handleKalkulasiPayroll(window.selectedPayrollEmployeeId || 1)">⚡ Hitung Ulang Payroll Pegawai Ini</button>
                   <button class="btn btn-secondary" onclick="window.print()">🖨️ Cetak Slip Gaji</button>
                 </div>
               </div>

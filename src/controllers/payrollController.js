@@ -71,34 +71,34 @@ const payrollController = {
    */
   seedDemoData: async (req, res, next) => {
     try {
-      // 1. Buat Departemen
+      // 1. Buat Departemen (konsisten dengan seedDefaultEmployees & hcm_schema.sql)
       const [dept] = await Department.findOrCreate({
-        where: { nama_departemen: 'Bar & Floor' },
-        defaults: { deskripsi: 'Operasional Bar, Kasir, dan Pelayanan Meja' }
+        where: { nama_departemen: 'Management' },
+        defaults: { deskripsi: 'Pengelola & Operasional Store' }
       });
 
-      // 2. Buat Posisi / Jabatan
+      // 2. Buat Posisi / Jabatan (konsisten dengan seedDefaultEmployees & hcm_schema.sql)
       const [posisi] = await JobPosition.findOrCreate({
-        where: { nama_jabatan: 'Head Barista' },
+        where: { nama_jabatan: 'Store Manager & Owner' },
         defaults: {
           departemen_id: dept.id_departemen,
-          gaji_pokok_standar: 4500000.00
+          gaji_pokok_standar: 8500000.00
         }
       });
 
-      // 3. Buat Data Pegawai
+      // 3. Buat / Ambil Data Pegawai EMP-001 (konsisten dengan seedDefaultEmployees & hcm_schema.sql)
       const [pegawai] = await Employee.findOrCreate({
         where: { kode_pegawai: 'EMP-001' },
         defaults: {
-          nama_lengkap: 'Dimas Pratama',
-          email: 'dimas.barista@coffeeshop.com',
-          telepon: '081298765432',
+          nama_lengkap: 'Fikri Syahrial',
+          email: 'fikri.manager@kafeinaerp.com',
+          telepon: '0812-1111-2222',
           posisi_id: posisi.id_posisi,
           status_kerja: 'FULL_TIME',
-          gaji_pokok: 4500000.00,
+          gaji_pokok: 8500000.00,
           nama_bank: 'BCA',
-          nomor_rekening: '5270123456',
-          tanggal_masuk: '2025-01-10'
+          nomor_rekening: '5270111222',
+          tanggal_masuk: '2025-01-01'
         }
       });
 

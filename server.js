@@ -19,8 +19,8 @@ const path = require('path');
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(express.static(path.join(__dirname, 'public'))); // Sajikan UI Frontend Dashboard Statis
-app.use(express.static(__dirname));
+app.use(express.static(__dirname)); // Sajikan UI Frontend utama dari root agar konsisten dengan Vercel
+app.use(express.static(path.join(__dirname, 'public')));
 
 // Sajikan index.html pada root
 app.get('/', (req, res) => {

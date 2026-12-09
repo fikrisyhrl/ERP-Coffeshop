@@ -1,4 +1,5 @@
 const { User } = require('../models');
+const { generateAuthToken } = require('../middlewares/authMiddleware');
 
 // Mapping hak akses modul berdasarkan role
 const ROLE_PERMISSIONS = {
@@ -114,10 +115,12 @@ const userController = {
             allowed_modules: [],
             can_manage_users: false
           };
+          const token = generateAuthToken(user);
 
           return res.status(200).json({
             success: true,
             message: `Selamat datang, ${user.nama_lengkap}! Berhasil masuk sebagai ${user.role}.`,
+            token,
             data: {
               id_user: user.id_user,
               nama_lengkap: user.nama_lengkap,
@@ -125,7 +128,8 @@ const userController = {
               role: user.role,
               role_name: permissions.role_name,
               allowed_modules: permissions.allowed_modules,
-              can_manage_users: permissions.can_manage_users
+              can_manage_users: permissions.can_manage_users,
+              token
             }
           });
         }
@@ -133,13 +137,21 @@ const userController = {
         console.warn('⚠️ Gagal memeriksa user dari database, menggunakan pengecekan akun bawaan:', dbErr.message);
       }
 
-      // Cek akun bawaan (Manager / Finance / HR / Procurement)
+      // Cek akun bawaan (hanya jika database offline/fallback — tanpa backdoor password)
       const matchedDefault = defaultAccounts[cleanUsername];
-      if (matchedDefault && (password === matchedDefault.password || password === 'admin' || password === '123456')) {
+      if (matchedDefault && password === matchedDefault.password) {
         const permissions = ROLE_PERMISSIONS[matchedDefault.role];
+        const fallbackUser = {
+          id_user: matchedDefault.id_user,
+          username: cleanUsername,
+          role: matchedDefault.role
+        };
+        const token = generateAuthToken(fallbackUser);
+
         return res.status(200).json({
           success: true,
           message: `Selamat datang, ${matchedDefault.nama_lengkap}! Berhasil masuk sebagai ${matchedDefault.role}.`,
+          token,
           data: {
             id_user: matchedDefault.id_user,
             nama_lengkap: matchedDefault.nama_lengkap,
@@ -147,7 +159,8 @@ const userController = {
             role: matchedDefault.role,
             role_name: permissions.role_name,
             allowed_modules: permissions.allowed_modules,
-            can_manage_users: permissions.can_manage_users
+            can_manage_users: permissions.can_manage_users,
+            token
           }
         });
       }
@@ -303,10 +316,12 @@ const userController = {
         allowed_modules: ['dashboard'],
         can_manage_users: (newUser.role === 'MANAGER')
       };
+      const token = generateAuthToken(newUser);
 
       res.status(201).json({
         success: true,
         message: `Registrasi berhasil! Selamat datang, ${newUser.nama_lengkap}.`,
+        token,
         data: {
           id_user: newUser.id_user,
           nama_lengkap: newUser.nama_lengkap,
@@ -314,7 +329,8 @@ const userController = {
           role: newUser.role,
           role_name: permissions.role_name,
           allowed_modules: permissions.allowed_modules,
-          can_manage_users: permissions.can_manage_users
+          can_manage_users: permissions.can_manage_users,
+          token
         }
       });
     } catch (error) {

@@ -358,12 +358,16 @@ const procurementService = {
           );
 
           // Otomatis catat Jurnal Akrual Pembelian di Buku Jurnal Finance
-          // Debet: Persediaan Bahan Baku (Akun 3 / 1-1030)
-          // Kredit: Hutang Usaha / Supplier (Akun 4 / 2-1001)
+          // Debet: Persediaan Bahan Baku (1-1020)
+          // Kredit: Hutang Usaha / Supplier (2-1001)
           const { JournalEntry, JournalEntryLine } = require('../models');
+          const accountingService = require('./accountingService');
           const nominalTagihan = parseFloat(po.total_estimasi || 0);
 
           if (nominalTagihan > 0) {
+            const akunPersediaan = await accountingService.getOrCreateStandardAccount('1-1020', t);
+            const akunHutang = await accountingService.getOrCreateStandardAccount('2-1001', t);
+
             const nomorJurnal = `JV-GRN-${Date.now().toString().slice(-6)}`;
             const jEntry = await JournalEntry.create(
               {
@@ -382,7 +386,7 @@ const procurementService = {
             await JournalEntryLine.create(
               {
                 jurnal_id: jEntry.id_jurnal,
-                akun_id: 3, // 1-1030 Persediaan Bahan Baku
+                akun_id: akunPersediaan.id_akun, // 1-1020 Persediaan Bahan Baku
                 debet: nominalTagihan,
                 kredit: 0.00,
                 catatan: `Penambahan fisik persediaan bahan baku PO #${po.nomor_po}`
@@ -393,7 +397,7 @@ const procurementService = {
             await JournalEntryLine.create(
               {
                 jurnal_id: jEntry.id_jurnal,
-                akun_id: 4, // 2-1001 Hutang Usaha / Supplier
+                akun_id: akunHutang.id_akun, // 2-1001 Hutang Usaha / Supplier
                 debet: 0.00,
                 kredit: nominalTagihan,
                 catatan: `Hutang dagang pembelian barang PO #${po.nomor_po}`

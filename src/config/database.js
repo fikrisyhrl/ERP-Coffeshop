@@ -69,13 +69,16 @@ if (isSqlite) {
   // Mode 2: Supabase / Cloud PostgreSQL (Default & Wajib di Vercel)
   let activeDatabaseUrl = process.env.DATABASE_URL;
   let autoConvertedFromDirect = false;
+  const supabaseRegion = (process.env.SUPABASE_REGION || '').trim();
 
   if (activeDatabaseUrl) {
     try {
       const urlObj = new URL(activeDatabaseUrl);
-      if (urlObj.hostname.startsWith('db.') && urlObj.hostname.endsWith('.supabase.co')) {
+      const isAlreadyPooler = urlObj.port === '6543' || urlObj.hostname.includes('pooler');
+      // Hanya konversi Direct URL jika belum memakai pooler/port 6543 DAN SUPABASE_REGION dikonfigurasi
+      if (!isAlreadyPooler && supabaseRegion && urlObj.hostname.startsWith('db.') && urlObj.hostname.endsWith('.supabase.co')) {
         const projectRef = urlObj.hostname.split('.')[1];
-        urlObj.hostname = 'aws-0-ap-northeast-1.pooler.supabase.com';
+        urlObj.hostname = `aws-0-${supabaseRegion}.pooler.supabase.com`;
         urlObj.port = '6543';
         if (urlObj.username === 'postgres') {
           urlObj.username = `postgres.${projectRef}`;
@@ -88,9 +91,19 @@ if (isSqlite) {
     }
   }
 
-  const effectiveHost = process.env.DB_HOST || 'localhost';
-  const effectivePort = parseInt(process.env.DB_PORT, 10) || 5432;
-  const effectiveUser = process.env.DB_USER || 'postgres';
+  let effectiveHost = process.env.DB_HOST || 'localhost';
+  let effectivePort = parseInt(process.env.DB_PORT, 10) || 5432;
+  let effectiveUser = process.env.DB_USER || 'postgres';
+
+  if (supabaseRegion && effectivePort !== 6543 && !effectiveHost.includes('pooler') && effectiveHost.startsWith('db.') && effectiveHost.endsWith('.supabase.co')) {
+    const projectRef = effectiveHost.split('.')[1];
+    effectiveHost = `aws-0-${supabaseRegion}.pooler.supabase.com`;
+    effectivePort = 6543;
+    if (effectiveUser === 'postgres') {
+      effectiveUser = `postgres.${projectRef}`;
+    }
+    autoConvertedFromDirect = true;
+  }
 
   if (activeDatabaseUrl) {
     sequelize = new Sequelize(activeDatabaseUrl, {

@@ -417,26 +417,50 @@ const accountingService = {
   },
 
   /**
+   * Daftar Akun Standar Coffee Shop (Konsisten antara autoSeed & procurement_inventory_schema.sql)
+   */
+  STANDARD_COA_ACCOUNTS: [
+    { kode_akun: '1-1001', nama_akun: 'Kas Toko / Kasir', tipe_akun: 'ASET', saldo_normal: 'DEBET' },
+    { kode_akun: '1-1002', nama_akun: 'Bank BCA Operasional', tipe_akun: 'ASET', saldo_normal: 'DEBET' },
+    { kode_akun: '1-1020', nama_akun: 'Persediaan Bahan Baku & Kemasan', tipe_akun: 'ASET', saldo_normal: 'DEBET' },
+    { kode_akun: '2-1001', nama_akun: 'Hutang Usaha / Supplier', tipe_akun: 'KEWAJIBAN', saldo_normal: 'KREDIT' },
+    { kode_akun: '3-1001', nama_akun: 'Modal Pemilik', tipe_akun: 'EKUITAS', saldo_normal: 'KREDIT' },
+    { kode_akun: '4-1001', nama_akun: 'Pendapatan Penjualan Kopi & Makanan', tipe_akun: 'PENDAPATAN', saldo_normal: 'KREDIT' },
+    { kode_akun: '5-1001', nama_akun: 'Beban Pokok Penjualan (HPP Bahan)', tipe_akun: 'BEBAN', saldo_normal: 'DEBET' },
+    { kode_akun: '6-1001', nama_akun: 'Beban Gaji & Upah Karyawan', tipe_akun: 'BEBAN', saldo_normal: 'DEBET' },
+    { kode_akun: '6-1002', nama_akun: 'Beban Operasional Kas Kecil', tipe_akun: 'BEBAN', saldo_normal: 'DEBET' }
+  ],
+
+  /**
+   * Helper: Mencari akun CoA berdasarkan kode_akun, atau auto-create jika belum ada
+   */
+  getOrCreateStandardAccount: async (kodeAkun, transaction = null) => {
+    const def = accountingService.STANDARD_COA_ACCOUNTS.find((a) => a.kode_akun === kodeAkun);
+    const defaults = def || {
+      kode_akun: kodeAkun,
+      nama_akun: `Akun ${kodeAkun}`,
+      tipe_akun: kodeAkun.startsWith('2') ? 'KEWAJIBAN' : kodeAkun.startsWith('3') ? 'EKUITAS' : kodeAkun.startsWith('4') ? 'PENDAPATAN' : kodeAkun.startsWith('5') || kodeAkun.startsWith('6') ? 'BEBAN' : 'ASET',
+      saldo_normal: kodeAkun.startsWith('2') || kodeAkun.startsWith('3') || kodeAkun.startsWith('4') ? 'KREDIT' : 'DEBET'
+    };
+
+    const [account] = await ChartOfAccount.findOrCreate({
+      where: { kode_akun: kodeAkun },
+      defaults,
+      ...(transaction ? { transaction } : {})
+    });
+    return account;
+  },
+
+  /**
    * Helper: Mengisi Akun Standar Bagan Akun (Chart of Accounts) khusus Coffee Shop
    */
-  seedStandardCoA: async () => {
-    const defaultAccounts = [
-      { kode_akun: '1-1001', nama_akun: 'Kas Toko / Kasir', tipe_akun: 'ASET', saldo_normal: 'DEBET' },
-      { kode_akun: '1-1002', nama_akun: 'Bank BCA Operasional', tipe_akun: 'ASET', saldo_normal: 'DEBET' },
-      { kode_akun: '1-1020', nama_akun: 'Persediaan Bahan Baku & Kemasan', tipe_akun: 'ASET', saldo_normal: 'DEBET' },
-      { kode_akun: '2-1001', nama_akun: 'Hutang Usaha / Supplier', tipe_akun: 'KEWAJIBAN', saldo_normal: 'KREDIT' },
-      { kode_akun: '3-1001', nama_akun: 'Modal Pemilik', tipe_akun: 'EKUITAS', saldo_normal: 'KREDIT' },
-      { kode_akun: '4-1001', nama_akun: 'Pendapatan Penjualan Kopi & Makanan', tipe_akun: 'PENDAPATAN', saldo_normal: 'KREDIT' },
-      { kode_akun: '5-1001', nama_akun: 'Beban Pokok Penjualan (HPP Bahan)', tipe_akun: 'BEBAN', saldo_normal: 'DEBET' },
-      { kode_akun: '6-1001', nama_akun: 'Beban Gaji & Upah Karyawan', tipe_akun: 'BEBAN', saldo_normal: 'DEBET' },
-      { kode_akun: '6-1002', nama_akun: 'Beban Operasional Kas Kecil', tipe_akun: 'BEBAN', saldo_normal: 'DEBET' }
-    ];
-
+  seedStandardCoA: async (transaction = null) => {
     const results = [];
-    for (const acc of defaultAccounts) {
+    for (const acc of accountingService.STANDARD_COA_ACCOUNTS) {
       const [account] = await ChartOfAccount.findOrCreate({
         where: { kode_akun: acc.kode_akun },
-        defaults: acc
+        defaults: acc,
+        ...(transaction ? { transaction } : {})
       });
       results.push(account);
     }
@@ -465,9 +489,9 @@ const accountingService = {
     lines.forEach((l) => {
       const debet = parseFloat(l.debet || 0);
       const kredit = parseFloat(l.kredit || 0);
-      if (l.akun_id === kasId) {
+      if (String(l.akun_id) === String(kasId)) {
         kasToko += (debet - kredit);
-      } else if (l.akun_id === bankId) {
+      } else if (String(l.akun_id) === String(bankId)) {
         bankBca += (debet - kredit);
       }
     });

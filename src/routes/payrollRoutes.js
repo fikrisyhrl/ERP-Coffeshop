@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const payrollController = require('../controllers/payrollController');
+const { authenticate, authorizeRoles } = require('../middlewares/authMiddleware');
+
+// Seluruh endpoint HCM & Payroll hanya untuk MANAGER dan HR
+router.use(authenticate, authorizeRoles('MANAGER', 'HR'));
 
 // GET, POST, DELETE /api/hcm/payroll/pegawai & /api/hcm/pegawai
 router.get('/pegawai', payrollController.getAllPegawai);

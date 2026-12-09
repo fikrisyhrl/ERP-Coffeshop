@@ -56,6 +56,43 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // User State & RBAC Permissions
   let currentUser = JSON.parse(localStorage.getItem('kafeina_erp_user') || 'null');
+  let authToken = localStorage.getItem('kafeina_erp_token') || (currentUser && currentUser.token) || '';
+  let selectedPayrollEmployeeId = 1;
+  window.selectedPayrollEmployeeId = 1;
+
+  // Wrapper fetch terautentikasi untuk semua endpoint /api/*
+  const rawFetch = window.fetch.bind(window);
+  const fetch = async (url, options = {}) => {
+    const reqOptions = { ...options };
+    const headers = { ...(options.headers || {}) };
+
+    if (typeof url === 'string' && url.startsWith('/api/') && !url.startsWith('/api/auth/')) {
+      const token = authToken || localStorage.getItem('kafeina_erp_token') || '';
+      if (token && !headers.Authorization && !headers.authorization) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+
+    reqOptions.headers = headers;
+    const response = await rawFetch(url, reqOptions);
+
+    if (
+      response.status === 401 &&
+      typeof url === 'string' &&
+      url.startsWith('/api/') &&
+      !url.startsWith('/api/auth/')
+    ) {
+      // Token tidak valid atau kedaluwarsa: paksa login ulang
+      authToken = '';
+      currentUser = null;
+      localStorage.removeItem('kafeina_erp_token');
+      localStorage.removeItem('kafeina_erp_user');
+      const overlay = document.getElementById('auth-overlay');
+      if (overlay) overlay.classList.remove('hidden');
+    }
+
+    return response;
+  };
 
   // Data Dummy Cadangan (Fallback jika backend belum terisi lengkap)
   const defaultMockItems = [
@@ -461,15 +498,43 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- MODULE 1: DASHBOARD ---
   const loadDashboardData = async () => {
     try {
-      const res = await fetch('/api/barang');
+      const res = await fetch('/api/barang?limit=100');
       const data = await res.json();
       if (data.success && data.data?.length > 0) {
         inventoryItems = data.data;
-      } else {
+      } else if (inventoryItems.length === 0) {
         inventoryItems = [...defaultMockItems];
       }
     } catch {
-      inventoryItems = [...defaultMockItems];
+      if (inventoryItems.length === 0) {
+        inventoryItems = [...defaultMockItems];
+      }
+    }
+
+    // Update KPI Total Aset & Persediaan: SUM(stok_saat_ini * harga_satuan)
+    const totalNilaiPersediaan = inventoryItems.reduce((sum, item) => {
+      const stok = parseFloat(item.stok_saat_ini || 0);
+      const harga = parseFloat(item.harga_satuan || 0);
+      return sum + (isNaN(stok) || isNaN(harga) ? 0 : stok * harga);
+    }, 0);
+    const elKpiAset = document.getElementById('kpi-aset-value');
+    if (elKpiAset) {
+      elKpiAset.textContent = `Rp ${Math.round(totalNilaiPersediaan).toLocaleString('id-ID')}`;
+    }
+
+    // Fetch Pegawai Aktif & Update KPI Jumlah Pegawai di Dashboard
+    try {
+      const resEmp = await fetch('/api/hcm/pegawai');
+      const dataEmp = await resEmp.json();
+      if (dataEmp.success && Array.isArray(dataEmp.data)) {
+        employeeList = dataEmp.data;
+        try { localStorage.setItem('kafeina_erp_employees', JSON.stringify(employeeList)); } catch {}
+      }
+    } catch {}
+    const activeEmployeesCount = (employeeList || []).filter((e) => e.is_active !== false).length;
+    const elKpiPegawai = document.getElementById('kpi-pegawai-value');
+    if (elKpiPegawai) {
+      elKpiPegawai.textContent = `${activeEmployeesCount} Orang`;
     }
 
     // Render Recent Stock Alerts in Mini Box
@@ -876,6 +941,33 @@ document.addEventListener('DOMContentLoaded', () => {
     if (elTotal && cashBalanceData) elTotal.textContent = `Rp ${cashBalanceData.total_uang_tersedia.toLocaleString('id-ID')}`;
     if (elKpiKas && cashBalanceData) elKpiKas.textContent = `Rp ${cashBalanceData.total_uang_tersedia.toLocaleString('id-ID')}`;
 
+    // Hitung Beban Gaji Bulan Ini dari Jurnal PAYROLL / Akun #6-1001
+    const elFinBebanGaji = document.getElementById('fin-beban-gaji');
+    if (elFinBebanGaji) {
+      const now = new Date();
+      const currMonth = now.getMonth();
+      const currYear = now.getFullYear();
+      let totalBebanGaji = 0;
+
+      (journalEntries || []).forEach((j) => {
+        const jDate = j.tanggal_jurnal ? new Date(j.tanggal_jurnal) : null;
+        const isCurrentMonth = !jDate || isNaN(jDate.getTime()) || (jDate.getMonth() === currMonth && jDate.getFullYear() === currYear);
+        if (!isCurrentMonth) return;
+
+        if (j.tipe_referensi === 'PAYROLL') {
+          totalBebanGaji += parseFloat(j.total_debet || 0);
+        } else if (Array.isArray(j.lines)) {
+          j.lines.forEach((l) => {
+            if (l.akun?.kode_akun === '6-1001') {
+              totalBebanGaji += parseFloat(l.debet || 0);
+            }
+          });
+        }
+      });
+
+      elFinBebanGaji.textContent = `Rp ${Math.round(totalBebanGaji).toLocaleString('id-ID')}`;
+    }
+
     // 5. Fetch & Render Invoice Tagihan Barang
     await loadInvoicesData();
   };
@@ -994,7 +1086,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Buka Modal Bayar Invoice
   window.openPayInvoiceModal = (idInvoice) => {
-    const inv = purchaseInvoices.find((i) => i.id_invoice === idInvoice);
+    const inv = purchaseInvoices.find((i) => String(i.id_invoice) === String(idInvoice));
     if (!inv) return;
     document.getElementById('pay-inv-id').value = idInvoice;
     const summaryBox = document.getElementById('pay-inv-summary');
@@ -1037,7 +1129,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       if (data.success) {
         showToast(`✓ Invoice #${data.data?.nomor_invoice || idInvoice} berhasil DIBAYAR LUNAS! Kas & Jurnal terupdate otomatis.`, 'success');
-        const targetInv = purchaseInvoices.find((i) => i.id_invoice === idInvoice);
+        const targetInv = purchaseInvoices.find((i) => String(i.id_invoice) === String(idInvoice));
         if (targetInv) {
           targetInv.status_pembayaran = 'PAID';
           targetInv.metode_pembayaran = metode_pembayaran;
@@ -1052,7 +1144,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     } catch (err) {
       // Local optimistic update jika offline
-      const targetInv = purchaseInvoices.find((i) => i.id_invoice === idInvoice);
+      const targetInv = purchaseInvoices.find((i) => String(i.id_invoice) === String(idInvoice));
       if (targetInv) {
         targetInv.status_pembayaran = 'PAID';
         targetInv.metode_pembayaran = metode_pembayaran;
@@ -1070,7 +1162,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Modal Preview / Cetak Faktur Voucher
   window.openInvoicePreviewModal = (idInvoice) => {
-    const inv = purchaseInvoices.find((i) => i.id_invoice === idInvoice);
+    const inv = purchaseInvoices.find((i) => String(i.id_invoice) === String(idInvoice));
     if (!inv) return;
     const container = document.getElementById('invoice-preview-container');
     if (!container) return;
@@ -1374,9 +1466,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const tableBodyPegawai = document.getElementById('table-body-pegawai');
     if (!tableBodyPegawai) return;
 
+    const activeCount = list.filter((p) => p.is_active !== false).length;
     const kpiTotalPegawai = document.getElementById('hcm-total-pegawai');
     if (kpiTotalPegawai) {
-      kpiTotalPegawai.textContent = `${list.length} Pegawai`;
+      kpiTotalPegawai.textContent = `${activeCount} Pegawai`;
+    }
+    const dashPegawai = document.getElementById('kpi-pegawai-value');
+    if (dashPegawai) {
+      dashPegawai.textContent = `${activeCount} Orang`;
     }
 
     tableBodyPegawai.innerHTML = list
@@ -1481,6 +1578,36 @@ document.addEventListener('DOMContentLoaded', () => {
         )
         .join('');
     }
+
+    // 3. Hitung KPI Kehadiran & Keterlambatan secara dinamis dari attendanceLogs
+    const elKehadiran = document.getElementById('hcm-tingkat-kehadiran');
+    const elTerlambat = document.getElementById('hcm-total-terlambat');
+    if (attendanceLogs.length > 0) {
+      const hadirCount = attendanceLogs.filter(
+        (a) => a.status_kehadiran === 'HADIR' || a.status_kehadiran === 'TERLAMBAT'
+      ).length;
+      const pctHadir = (hadirCount / attendanceLogs.length) * 100;
+      const totalMenitTelat = attendanceLogs.reduce((sum, a) => sum + (parseInt(a.menit_terlambat || 0, 10) || 0), 0);
+      if (elKehadiran) elKehadiran.textContent = `${pctHadir.toFixed(1)}%`;
+      if (elTerlambat) elTerlambat.textContent = `${totalMenitTelat} Menit`;
+    } else {
+      if (elKehadiran) elKehadiran.textContent = '0%';
+      if (elTerlambat) elTerlambat.textContent = '0 Menit';
+    }
+
+    // 4. Fetch Daftar Payroll & Update KPI Beban Payroll secara dinamis
+    const elTotalPayroll = document.getElementById('hcm-total-payroll');
+    const elPayrollCount = document.getElementById('hcm-payroll-count');
+    try {
+      const resPay = await fetch('/api/hcm/payroll/list');
+      const dataPay = await resPay.json();
+      if (dataPay.success && Array.isArray(dataPay.data)) {
+        const payrollList = dataPay.data;
+        const totalBebanPayroll = payrollList.reduce((sum, p) => sum + (parseFloat(p.gaji_bersih || 0) || 0), 0);
+        if (elTotalPayroll) elTotalPayroll.textContent = `Rp ${Math.round(totalBebanPayroll).toLocaleString('id-ID')}`;
+        if (elPayrollCount) elPayrollCount.textContent = `Slip Gaji Terbit: ${payrollList.length}`;
+      }
+    } catch {}
   };
 
   // --- MODULE 4: PROCUREMENT ---
@@ -1644,6 +1771,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     applyInventoryFilter();
 
+    // Update KPI Inventory Dinamis: Total Jenis Komoditas (SKU) & Total Nilai Persediaan
+    const elInvSku = document.getElementById('inv-total-sku');
+    if (elInvSku) {
+      elInvSku.textContent = `${inventoryItems.length} SKU`;
+    }
+    const totalNilaiPersediaan = inventoryItems.reduce((sum, item) => {
+      const stok = parseFloat(item.stok_saat_ini || 0);
+      const harga = parseFloat(item.harga_satuan || 0);
+      return sum + (isNaN(stok) || isNaN(harga) ? 0 : stok * harga);
+    }, 0);
+    const elInvNilai = document.getElementById('inv-total-nilai');
+    if (elInvNilai) {
+      elInvNilai.textContent = `Rp ${Math.round(totalNilaiPersediaan).toLocaleString('id-ID')}`;
+    }
+
     // Fetch Mutasi
     const tableBodyMutasi = document.getElementById('table-body-mutasi');
     try {
@@ -1662,10 +1804,13 @@ document.addEventListener('DOMContentLoaded', () => {
       tableBodyMutasi.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 30px; color: var(--text-dim);">Belum ada riwayat mutasi stok. Klik '- Catat Pemakaian (Out)' untuk mencatat pengurangan stok.</td></tr>`;
     } else {
       tableBodyMutasi.innerHTML = stockMutations
-        .map(
-          (m) => `
+        .map((m) => {
+          const rawDate = m.created_at || m.createdAt;
+          const parsedDate = rawDate ? new Date(rawDate) : null;
+          const formattedTime = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.toLocaleString('id-ID') : '-';
+          return `
         <tr>
-          <td><span class="item-code">${new Date(m.createdAt).toLocaleString('id-ID')}</span></td>
+          <td><span class="item-code">${formattedTime}</span></td>
           <td><strong>${m.barang?.nama_barang || 'Bahan Baku'}</strong></td>
           <td><span class="category-tag">${m.tipe_mutasi}</span></td>
           <td><span style="color: var(--status-safe); font-weight: 700;">${parseFloat(m.jumlah_masuk) > 0 ? `+${parseFloat(m.jumlah_masuk).toLocaleString('id-ID')}` : '-'}</span></td>
@@ -1673,8 +1818,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <td><strong style="color: var(--green-deep);">${parseFloat(m.saldo_akhir).toLocaleString('id-ID')} ${m.barang?.satuan || ''}</strong></td>
           <td><span style="font-size: 0.8rem; color: var(--text-muted);">${m.keterangan || '-'}</span></td>
         </tr>
-      `
-        )
+      `;
+        })
         .join('');
     }
   };
@@ -1828,48 +1973,58 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Sinkronisasi badge notifikasi global (Alert Stok, PO menunggu approval Finance, KPI)
   window.updateGlobalBadgesSilently = async () => {
-    try {
-      // 1. Alert Stok Rendah & KPI Stok
-      const resB = await fetch('/api/barang');
-      const dataB = await resB.json();
-      if (dataB.success && Array.isArray(dataB.data)) {
-        inventoryItems = dataB.data;
-        const warningItems = inventoryItems.filter(
-          (item) => parseFloat(item.stok_saat_ini) <= parseFloat(item.batas_safety_stock)
-        );
-        const badgeStok = document.getElementById('badge-stok-alert');
-        if (badgeStok) badgeStok.textContent = `${warningItems.length} Alert`;
-        const kpiStok = document.getElementById('kpi-stok-warning-count');
-        if (kpiStok) kpiStok.textContent = `${warningItems.length} Komoditas`;
-      }
-    } catch {}
+    if (!currentUser || !authToken) return;
+    const allowed = currentUser.allowed_modules || [];
 
-    try {
-      // 2. Pending Approval PO Finance & Procurement KPI
-      const resPo = await fetch('/api/procurement/po');
-      const dataPo = await resPo.json();
-      if (dataPo.success && Array.isArray(dataPo.data)) {
-        purchaseOrders = dataPo.data;
-        const pendingApprovals = purchaseOrders.filter((p) => p.status === 'PENDING_APPROVAL');
-        const badgeApproval = document.getElementById('fin-pending-badge');
-        if (badgeApproval) {
-          badgeApproval.textContent = pendingApprovals.length;
-          if (pendingApprovals.length === 0) badgeApproval.classList.add('badge-zero');
-          else badgeApproval.classList.remove('badge-zero');
+    if (allowed.includes('inventory') || allowed.includes('procurement') || allowed.includes('dashboard')) {
+      try {
+        // 1. Alert Stok Rendah & KPI Stok
+        const resB = await fetch('/api/barang');
+        const dataB = await resB.json();
+        if (dataB.success && Array.isArray(dataB.data)) {
+          inventoryItems = dataB.data;
+          const warningItems = inventoryItems.filter(
+            (item) => parseFloat(item.stok_saat_ini) <= parseFloat(item.batas_safety_stock)
+          );
+          const badgeStok = document.getElementById('badge-stok-alert');
+          if (badgeStok) badgeStok.textContent = `${warningItems.length} Alert`;
+          const kpiStok = document.getElementById('kpi-stok-warning-count');
+          if (kpiStok) kpiStok.textContent = `${warningItems.length} Komoditas`;
         }
-        const procPending = document.getElementById('proc-pending-po');
-        if (procPending) procPending.textContent = `${pendingApprovals.length} Menunggu Finance`;
-        const procTotal = document.getElementById('proc-total-po');
-        if (procTotal) procTotal.textContent = `${purchaseOrders.length} PO`;
-      }
-    } catch {}
+      } catch {}
+    }
+
+    if (allowed.includes('procurement') || allowed.includes('finance') || allowed.includes('dashboard')) {
+      try {
+        // 2. Pending Approval PO Finance & Procurement KPI
+        const resPo = await fetch('/api/procurement/po');
+        const dataPo = await resPo.json();
+        if (dataPo.success && Array.isArray(dataPo.data)) {
+          purchaseOrders = dataPo.data;
+          const pendingApprovals = purchaseOrders.filter((p) => p.status === 'PENDING_APPROVAL');
+          const badgeApproval = document.getElementById('fin-pending-badge');
+          if (badgeApproval) {
+            badgeApproval.textContent = pendingApprovals.length;
+            if (pendingApprovals.length === 0) badgeApproval.classList.add('badge-zero');
+            else badgeApproval.classList.remove('badge-zero');
+          }
+          const procPending = document.getElementById('proc-pending-po');
+          if (procPending) procPending.textContent = `${pendingApprovals.length} Menunggu Finance`;
+          const procTotal = document.getElementById('proc-total-po');
+          if (procTotal) procTotal.textContent = `${purchaseOrders.length} PO`;
+        }
+      } catch {}
+    }
   };
 
   // Muat data aktif secara senyap tanpa merusak fokus atau interaksi formulir pengguna
   window.refreshActiveDataSilently = async (reason = 'auto') => {
+    if (!currentUser || !authToken) return;
+    if (reason === 'heartbeat' && document.hidden) return;
+
     const activeEl = document.activeElement;
     const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
-    const hasModalOpen = document.querySelector('.modal.active');
+    const hasModalOpen = document.querySelector('.modal-backdrop.active, .modal.active');
 
     // Selalu perbarui badge global
     await updateGlobalBadgesSilently();
@@ -1879,25 +2034,26 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const allowed = currentUser.allowed_modules || [];
     try {
       switch (currentModule) {
         case 'dashboard':
-          await loadDashboardData();
+          if (allowed.includes('dashboard')) await loadDashboardData();
           break;
         case 'finance':
-          await loadFinanceData();
+          if (allowed.includes('finance')) await loadFinanceData();
           break;
         case 'procurement':
-          await loadProcurementData();
+          if (allowed.includes('procurement')) await loadProcurementData();
           break;
         case 'inventory':
-          await loadInventoryData();
+          if (allowed.includes('inventory')) await loadInventoryData();
           break;
         case 'hcm':
-          await loadHcmData();
+          if (allowed.includes('hcm')) await loadHcmData();
           break;
         case 'users':
-          if (typeof window.loadUsersData === 'function') {
+          if (allowed.includes('users') && typeof window.loadUsersData === 'function') {
             await window.loadUsersData();
           }
           break;
@@ -1959,33 +2115,34 @@ document.addEventListener('DOMContentLoaded', () => {
     // 4. Segarkan tampilan aktif seketika di tab saat ini
     await refreshActiveDataSilently(reason, payload);
 
-    // 5. Segarkan modul lain yang terpengaruh di latar belakang
+    // 5. Segarkan modul lain yang terpengaruh di latar belakang (hanya jika diizinkan role)
+    const allowedMods = currentUser?.allowed_modules || [];
     if (['create_po', 'ajukan_finance', 'finance_approve', 'finance_reject'].includes(reason)) {
-      loadFinanceData();
-      if (currentModule !== 'procurement') loadProcurementData();
-      if (currentModule !== 'dashboard') loadDashboardData();
+      if (allowedMods.includes('finance')) loadFinanceData();
+      if (currentModule !== 'procurement' && allowedMods.includes('procurement')) loadProcurementData();
+      if (currentModule !== 'dashboard' && allowedMods.includes('dashboard')) loadDashboardData();
     }
     if (reason === 'terima_barang') {
-      loadFinanceData();
-      if (currentModule !== 'inventory') loadInventoryData();
-      if (currentModule !== 'procurement') loadProcurementData();
-      if (currentModule !== 'dashboard') loadDashboardData();
+      if (allowedMods.includes('finance')) loadFinanceData();
+      if (currentModule !== 'inventory' && allowedMods.includes('inventory')) loadInventoryData();
+      if (currentModule !== 'procurement' && allowedMods.includes('procurement')) loadProcurementData();
+      if (currentModule !== 'dashboard' && allowedMods.includes('dashboard')) loadDashboardData();
     }
     if (['create_mutasi', 'catat_pemakaian'].includes(reason)) {
-      if (currentModule !== 'inventory') loadInventoryData();
-      if (currentModule !== 'dashboard') loadDashboardData();
+      if (currentModule !== 'inventory' && allowedMods.includes('inventory')) loadInventoryData();
+      if (currentModule !== 'dashboard' && allowedMods.includes('dashboard')) loadDashboardData();
     }
     if (['create_jurnal', 'invoice_paid', 'finance_cash_mutation', 'create_coa', 'delete_coa'].includes(reason)) {
-      await loadFinanceData();
-      if (currentModule !== 'dashboard') await loadDashboardData();
+      if (allowedMods.includes('finance')) await loadFinanceData();
+      if (currentModule !== 'dashboard' && allowedMods.includes('dashboard')) await loadDashboardData();
     }
     if (reason === 'create_barang') {
-      if (currentModule !== 'inventory') loadInventoryData();
-      if (currentModule !== 'procurement') loadProcurementData();
-      if (currentModule !== 'dashboard') loadDashboardData();
+      if (currentModule !== 'inventory' && allowedMods.includes('inventory')) loadInventoryData();
+      if (currentModule !== 'procurement' && allowedMods.includes('procurement')) loadProcurementData();
+      if (currentModule !== 'dashboard' && allowedMods.includes('dashboard')) loadDashboardData();
     }
     if (['create_user', 'edit_user', 'delete_user', 'auth_register'].includes(reason)) {
-      if (currentModule !== 'users' && typeof window.loadUsersData === 'function') {
+      if (currentModule !== 'users' && allowedMods.includes('users') && typeof window.loadUsersData === 'function') {
         window.loadUsersData();
       }
     }
@@ -2118,13 +2275,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Background Heartbeat Poller setiap 4 detik (menangkap pembaruan otomatis dari DB/server)
+  // Background Heartbeat Poller setiap 25 detik (skip jika tab tersembunyi atau belum login)
   let realtimeHeartbeatInterval = null;
   const startRealtimeHeartbeat = () => {
     if (realtimeHeartbeatInterval) clearInterval(realtimeHeartbeatInterval);
     realtimeHeartbeatInterval = setInterval(async () => {
+      if (document.hidden || !currentUser || !authToken) return;
       await refreshActiveDataSilently('heartbeat');
-    }, 4000);
+    }, 25000);
   };
   startRealtimeHeartbeat();
 
@@ -2282,7 +2440,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       if (data.success && data.data) {
         newBarang = data.data;
-        showToast(`✓ Bahan baku "${newBarang.nama_barang}" (${newBarang.item_code}) berhasil didaftarkan!`, 'success');
+        document.getElementById('form-tambah-barang')?.reset();
+        showToast(`✓ Bahan baku "${newBarang.nama_barang}" (${newBarang.item_code || 'RM-' + String(newBarang.id_barang).padStart(3, '0')}) berhasil didaftarkan!`, 'success');
       } else {
         throw new Error(data.message);
       }
@@ -2452,14 +2611,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       if (data.success && data.data) {
         createdPo = data.data;
+        document.getElementById('form-create-po')?.reset();
         showToast(`✓ Pengajuan PO #${createdPo.nomor_po} berhasil masuk ke Modul Finance untuk ditinjau!`, 'success');
       } else {
         throw new Error(data.message || 'Gagal');
       }
     } catch {
       // Offline fallback
-      const sup = supplierList.find((s) => s.id_supplier == supplier_id) || { nama_supplier: 'Supplier Rekanan' };
-      const itm = inventoryItems.find((i) => i.id_barang == id_barang) || { nama_barang: 'Bahan Baku', satuan: 'unit' };
+      const sup = supplierList.find((s) => String(s.id_supplier) === String(supplier_id)) || { nama_supplier: 'Supplier Rekanan' };
+      const itm = inventoryItems.find((i) => String(i.id_barang) === String(id_barang)) || { nama_barang: 'Bahan Baku', satuan: 'unit' };
       const newId = Date.now();
       createdPo = {
         id_po: newId,
@@ -2473,11 +2633,12 @@ document.addEventListener('DOMContentLoaded', () => {
         supplier: sup,
         items: [{ id_barang: parseInt(id_barang), jumlah_pesan, harga_satuan_estimasi, barang: itm }]
       };
+      document.getElementById('form-create-po')?.reset();
       showToast(`✓ Pengajuan PO #${createdPo.nomor_po} berhasil masuk ke Modul Finance untuk disetujui!`, 'success');
     }
 
     if (createdPo) {
-      const existingIdx = purchaseOrders.findIndex((p) => p.id_po == createdPo.id_po);
+      const existingIdx = purchaseOrders.findIndex((p) => String(p.id_po) === String(createdPo.id_po));
       if (existingIdx >= 0) {
         purchaseOrders[existingIdx] = createdPo;
       } else {
@@ -2668,7 +2829,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Terima Barang (Goods Receipt dengan Quality Stock Inspection)
   window.handleTerimaBarang = async (poId, barangId, qty, harga) => {
-    const po = purchaseOrders.find((p) => p.id_po === poId);
+    const po = purchaseOrders.find((p) => String(p.id_po) === String(poId));
     if (po && po.status === 'PENDING_APPROVAL') {
       showToast(`⚠️ Pembelian PO #${po.nomor_po} belum disetujui Finance. Tidak dapat menerima barang!`, 'warning');
       return;
@@ -2682,8 +2843,8 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   window.openTerimaBarangQcModal = (poId, barangId, qty, harga) => {
-    const po = purchaseOrders.find((p) => p.id_po === poId);
-    const item = inventoryItems.find((i) => i.id_barang === barangId) || po?.items?.[0]?.barang;
+    const po = purchaseOrders.find((p) => String(p.id_po) === String(poId));
+    const item = inventoryItems.find((i) => String(i.id_barang) === String(barangId)) || po?.items?.[0]?.barang;
 
     document.getElementById('qc-po-id').value = poId;
     document.getElementById('qc-barang-id').value = barangId;
@@ -2737,8 +2898,8 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Memverifikasi Quality Stock & Menerbitkan Invoice Tagihan Finance...', 'info');
 
     let receivedResult = null;
-    const targetPo = purchaseOrders.find((p) => p.id_po == poId);
-    const targetPoItem = targetPo?.items?.find((it) => it.id_barang == barangId) || targetPo?.items?.[0];
+    const targetPo = purchaseOrders.find((p) => String(p.id_po) === String(poId));
+    const targetPoItem = targetPo?.items?.find((it) => String(it.id_barang) === String(barangId)) || targetPo?.items?.[0];
     const poItemId = targetPoItem?.id_po_item || null;
 
     try {
@@ -2769,13 +2930,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       if (data.success) {
         receivedResult = data.data;
+        document.getElementById('form-terima-barang-qc')?.reset();
         showToast(
           `✓ Penerimaan Quality Stock Lolos (${quality_grade})! ${jumlah_lolos_qc} unit masuk gudang, Invoice Tagihan terbit untuk Finance.`,
           'success'
         );
         if (data.data?.invoice) {
           const invData = data.data.invoice;
-          const existIdx = purchaseInvoices.findIndex((inv) => inv.id_invoice == invData.id_invoice);
+          const existIdx = purchaseInvoices.findIndex((inv) => String(inv.id_invoice) === String(invData.id_invoice));
           if (existIdx >= 0) {
             purchaseInvoices[existIdx] = { ...purchaseInvoices[existIdx], ...invData };
           } else {
@@ -2790,9 +2952,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     } catch (err) {
       // Fallback lokal jika offline
-      const po = purchaseOrders.find((p) => p.id_po === poId);
+      const po = purchaseOrders.find((p) => String(p.id_po) === String(poId));
       if (po) po.status = 'COMPLETED';
-      const item = inventoryItems.find((i) => i.id_barang === barangId);
+      const item = inventoryItems.find((i) => String(i.id_barang) === String(barangId));
       if (item) {
         item.stok_saat_ini = parseFloat(item.stok_saat_ini) + jumlah_lolos_qc;
         item.quality_grade = quality_grade;
@@ -3041,13 +3203,15 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const data = await res.json();
       if (data.success) {
+        const stokBaru = parseFloat(data.data?.stok_sekarang ?? Math.max(0, parseFloat(item?.stok_saat_ini || 0) - jumlah_keluar));
         if (item) {
-          item.stok_saat_ini = parseFloat(data.data?.stok_akhir ?? Math.max(0, parseFloat(item.stok_saat_ini) - jumlah_keluar));
+          item.stok_saat_ini = stokBaru;
         }
+        document.getElementById('form-create-mutasi')?.reset();
         if (data.data?.auto_po_triggered) {
           showToast(`⚠️ Stok ${item?.nama_barang || ''} ≤ Safety Stock! Draf PO Otomatis diterbitkan!`, 'warning');
         } else {
-          showToast(`✓ Pemakaian tercatat. Sisa stok: ${data.data?.stok_akhir} ${item?.satuan || 'unit'}`, 'success');
+          showToast(`✓ Pemakaian tercatat. Sisa stok: ${stokBaru.toLocaleString('id-ID')} ${item?.satuan || 'unit'}`, 'success');
         }
       } else {
         throw new Error(data.message);
@@ -3072,36 +3236,103 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Hitung Payroll Pegawai
   window.handleKalkulasiPayroll = async (pegawaiId) => {
+    if (pegawaiId !== undefined && pegawaiId !== null) {
+      selectedPayrollEmployeeId = pegawaiId;
+      window.selectedPayrollEmployeeId = pegawaiId;
+    }
+    const targetPegawaiId = selectedPayrollEmployeeId || 1;
     showToast('Menghitung payroll otomatis dari log absensi 24 hari...', 'info');
     try {
-      const res = await fetch(`/api/hcm/payroll/hitung/${pegawaiId}`, {
+      const res = await fetch(`/api/hcm/payroll/hitung/${targetPegawaiId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bulan: 9, tahun: 2026 })
       });
       const data = await res.json();
-      if (data.success) {
+      if (data.success && data.data) {
         const slip = data.data;
-        document.getElementById('ps-nomor-slip').textContent = slip.nomor_slip;
-        document.getElementById('ps-nama').textContent = slip.pegawai.nama;
-        document.getElementById('ps-kode').textContent = slip.pegawai.kode;
-        document.getElementById('ps-jabatan').textContent = slip.pegawai.jabatan;
-        document.getElementById('ps-bank').textContent = `${slip.pegawai.bank} • ${slip.pegawai.no_rekening}`;
-        document.getElementById('ps-gaji-pokok').textContent = `Rp ${slip.rincian_penerimaan.gaji_pokok.toLocaleString('id-ID')}`;
-        document.getElementById('ps-tunjangan').textContent = `Rp ${slip.rincian_penerimaan.tunjangan_kehadiran.toLocaleString('id-ID')}`;
-        document.getElementById('ps-lembur').textContent = `Rp ${slip.rincian_penerimaan.upah_lembur.toLocaleString('id-ID')}`;
-        document.getElementById('ps-total-bruto').textContent = `Rp ${slip.rincian_penerimaan.total_penerimaan_bruto.toLocaleString('id-ID')}`;
-        document.getElementById('ps-potongan-telat').textContent = `- Rp ${slip.rincian_potongan.potongan_keterlambatan.toLocaleString('id-ID')}`;
-        document.getElementById('ps-total-potongan').textContent = `- Rp ${slip.rincian_potongan.total_potongan.toLocaleString('id-ID')}`;
-        document.getElementById('ps-gaji-bersih').textContent = `Rp ${slip.take_home_pay.toLocaleString('id-ID')}`;
-        document.getElementById('ps-terbilang').textContent = `"${slip.terbilang}"`;
+        const nomorSlip = slip.metadata?.slip_id || slip.nomor_slip || '-';
+        const periodeStr = slip.periode
+          ? `Periode: ${slip.periode.bulan || 'September'} ${slip.periode.tahun || 2026}`
+          : 'Periode: September 2026';
+        const pegawai = slip.pegawai || {};
+        const namaBank = pegawai.informasi_pembayaran?.nama_bank || pegawai.nama_bank || 'BCA';
+        const noRek = pegawai.informasi_pembayaran?.nomor_rekening || pegawai.nomor_rekening || '-';
 
-        showToast(`✓ Slip gaji ${slip.nomor_slip} diterbitkan: Rp ${slip.take_home_pay.toLocaleString('id-ID')}`, 'success');
+        const pendapatanArr = slip.rincian_gaji?.pendapatan || [];
+        const potonganArr = slip.rincian_gaji?.potongan || [];
+        const ringkasan = slip.ringkasan_finansial || {};
+
+        const totalBruto = Number(ringkasan.total_pendapatan_kotor ?? 0);
+        const totalPotongan = Number(ringkasan.total_potongan ?? 0);
+        const gajiBersih = Number(ringkasan.gaji_bersih ?? 0);
+        const terbilangText = ringkasan.terbilang || 'Nol Rupiah';
+
+        document.getElementById('ps-nomor-slip').textContent = nomorSlip;
+        const elPeriode = document.getElementById('ps-periode');
+        if (elPeriode) elPeriode.textContent = periodeStr;
+        document.getElementById('ps-nama').textContent = pegawai.nama_lengkap || '-';
+        document.getElementById('ps-kode').textContent = pegawai.kode_pegawai || '-';
+        document.getElementById('ps-jabatan').textContent = pegawai.jabatan || '-';
+        document.getElementById('ps-bank').textContent = `${namaBank} • ${noRek}`;
+
+        // Render rincian pendapatan secara dinamis
+        const elPendapatanList = document.getElementById('ps-pendapatan-list');
+        if (elPendapatanList) {
+          if (pendapatanArr.length === 0) {
+            elPendapatanList.innerHTML = `
+              <div class="line-item">
+                <span>Gaji Pokok</span>
+                <strong>Rp 0</strong>
+              </div>`;
+          } else {
+            elPendapatanList.innerHTML = pendapatanArr
+              .map(
+                (item) => `
+              <div class="line-item">
+                <span>${item.komponen || 'Komponen'} ${item.keterangan ? `<small style="color: var(--text-dim);">(${item.keterangan})</small>` : ''}</span>
+                <strong>Rp ${Number(item.nominal || 0).toLocaleString('id-ID')}</strong>
+              </div>`
+              )
+              .join('');
+          }
+        }
+
+        // Render rincian potongan secara dinamis
+        const elPotonganList = document.getElementById('ps-potongan-list');
+        if (elPotonganList) {
+          if (potonganArr.length === 0) {
+            elPotonganList.innerHTML = `
+              <div class="line-item">
+                <span>Tidak ada potongan keterlambatan</span>
+                <strong class="text-danger">Rp 0</strong>
+              </div>`;
+          } else {
+            elPotonganList.innerHTML = potonganArr
+              .map(
+                (item) => `
+              <div class="line-item">
+                <span>${item.komponen || 'Potongan'} ${item.keterangan ? `<small style="color: var(--text-dim);">(${item.keterangan})</small>` : ''}</span>
+                <strong class="text-danger">- Rp ${Number(item.nominal || 0).toLocaleString('id-ID')}</strong>
+              </div>`
+              )
+              .join('');
+          }
+        }
+
+        document.getElementById('ps-total-bruto').textContent = `Rp ${totalBruto.toLocaleString('id-ID')}`;
+        document.getElementById('ps-total-potongan').textContent = `- Rp ${totalPotongan.toLocaleString('id-ID')}`;
+        document.getElementById('ps-gaji-bersih').textContent = `Rp ${gajiBersih.toLocaleString('id-ID')}`;
+        document.getElementById('ps-terbilang').textContent = `"${terbilangText}"`;
+
+        showToast(`✓ Slip gaji ${nomorSlip} diterbitkan: Rp ${gajiBersih.toLocaleString('id-ID')}`, 'success');
         switchHcmTab('slip');
+      } else {
+        throw new Error(data.message || 'Gagal menghitung slip gaji');
       }
-    } catch {
-      showToast('✓ Slip gaji berhasil dihitung.', 'success');
-      switchHcmTab('slip');
+    } catch (err) {
+      showToast(`✗ Gagal menghitung slip gaji: ${err.message || 'Terjadi kesalahan'}`, 'warning');
+      return;
     }
 
     await triggerRealtimeUpdate('kalkulasi_payroll');
@@ -3445,7 +3676,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Buka Modal Edit Data User (CRUD Update)
   window.openEditUserModal = async (id) => {
-    let user = systemUsers.find((u) => u.id_user === id);
+    let user = systemUsers.find((u) => String(u.id_user) === String(id));
     if (!user) {
       try {
         const res = await fetch(`/api/users/${id}`);
@@ -3502,7 +3733,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await triggerRealtimeUpdate('edit_user');
 
         // Jika mengedit user yang sedang login, update sesi aktif
-        if (currentUser && currentUser.id_user == id) {
+        if (currentUser && String(currentUser.id_user) === String(id)) {
           currentUser.nama_lengkap = data.data.nama_lengkap;
           currentUser.role = data.data.role;
           localStorage.setItem('kafeina_erp_user', JSON.stringify(currentUser));
@@ -3577,7 +3808,12 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   // Helper pengaktif sesi user & hak akses
-  const activateUserSession = async (userData) => {
+  const activateUserSession = async (userData, token = '') => {
+    const resolvedToken = token || userData.token || '';
+    authToken = resolvedToken;
+    if (resolvedToken) {
+      localStorage.setItem('kafeina_erp_token', resolvedToken);
+    }
     currentUser = userData;
     localStorage.setItem('kafeina_erp_user', JSON.stringify(currentUser));
     const overlay = document.getElementById('auth-overlay');
@@ -3598,11 +3834,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const btn = document.getElementById('btn-auth-login');
     if (btn) btn.disabled = true;
 
-    const rolesMap = {
-      manager: { id_user: 1, nama_lengkap: 'Fikri (Store Manager & Owner)', username: 'manager', role: 'MANAGER', role_name: 'Store Manager & Owner', allowed_modules: ['dashboard', 'finance', 'hcm', 'procurement', 'inventory', 'users'], can_manage_users: true },
-      finance: { id_user: 2, nama_lengkap: 'Staff Finance & Accounting', username: 'finance', role: 'FINANCE', role_name: 'Finance Specialist', allowed_modules: ['finance'], can_manage_users: false },
-      hr: { id_user: 3, nama_lengkap: 'Staff HR & People Operations', username: 'hr', role: 'HR', role_name: 'HR Specialist', allowed_modules: ['hcm'], can_manage_users: false },
-      procurement: { id_user: 4, nama_lengkap: 'Staff Procurement & Purchasing', username: 'procurement', role: 'PROCUREMENT', role_name: 'Procurement Specialist', allowed_modules: ['procurement', 'inventory'], can_manage_users: false }
+    const offlineDefaultAccounts = {
+      manager: { password: 'manager123', user: { id_user: 1, nama_lengkap: 'Fikri (Store Manager & Owner)', username: 'manager', role: 'MANAGER', role_name: 'Store Manager & Owner', allowed_modules: ['dashboard', 'finance', 'hcm', 'procurement', 'inventory', 'users'], can_manage_users: true } },
+      finance: { password: 'finance123', user: { id_user: 2, nama_lengkap: 'Staff Finance & Accounting', username: 'finance', role: 'FINANCE', role_name: 'Finance Specialist', allowed_modules: ['finance'], can_manage_users: false } },
+      hr: { password: 'hr123', user: { id_user: 3, nama_lengkap: 'Staff HR & People Operations', username: 'hr', role: 'HR', role_name: 'HR Specialist', allowed_modules: ['hcm'], can_manage_users: false } },
+      procurement: { password: 'procurement123', user: { id_user: 4, nama_lengkap: 'Staff Procurement & Purchasing', username: 'procurement', role: 'PROCUREMENT', role_name: 'Procurement Specialist', allowed_modules: ['procurement', 'inventory'], can_manage_users: false } }
     };
 
     try {
@@ -3613,22 +3849,29 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const data = await res.json();
 
-      if (data.success && data.data) {
-        await activateUserSession(data.data);
+      if (res.ok && data.success && data.data) {
+        await activateUserSession(data.data, data.token || data.data.token || '');
         return;
       }
+
+      // Server merespons gagal (misal 401 Unauthorized) -> TOLAK login
+      showToast(`✗ Gagal masuk: ${data.message || 'Username atau password salah!'}`, 'warning');
+      return;
     } catch (err) {
-      console.warn('Network error during login:', err);
+      // Fallback hanya diizinkan saat terjadi TypeError jaringan/offline murni, tetap wajib validasi password
+      const isNetworkError = err instanceof TypeError;
+      const lower = username.toLowerCase().trim();
+      const matched = offlineDefaultAccounts[lower];
+
+      if (isNetworkError && matched && password === matched.password) {
+        await activateUserSession(matched.user, '');
+        return;
+      }
+
+      console.warn('Login error:', err);
+      showToast('✗ Gagal masuk: Username atau password salah atau server tidak terjangkau.', 'warning');
     } finally {
       if (btn) btn.disabled = false;
-    }
-
-    // Fallback: Jika backend lambat/offline dan user memasukkan akun bawaan
-    const lower = username.toLowerCase().trim();
-    if (rolesMap[lower]) {
-      await activateUserSession(rolesMap[lower]);
-    } else {
-      showToast('✗ Gagal masuk: Username atau password tidak valid', 'warning');
     }
   };
 
@@ -3650,7 +3893,10 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const data = await res.json();
 
-      if (data.success && data.data) {
+      if (res.ok && data.success && data.data) {
+        const regToken = data.token || data.data.token || '';
+        authToken = regToken;
+        if (regToken) localStorage.setItem('kafeina_erp_token', regToken);
         currentUser = data.data;
         localStorage.setItem('kafeina_erp_user', JSON.stringify(currentUser));
         
@@ -3678,37 +3924,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     } catch (err) {
       console.error('Register error:', err);
-      // Fallback offline jika server belum merespon
-      const mockId = Date.now();
-      const mockUser = {
-        id_user: mockId,
-        nama_lengkap,
-        username,
-        role,
-        role_name: role === 'MANAGER' ? 'Store Manager & Owner' : `Staff ${role}`,
-        allowed_modules: role === 'MANAGER'
-          ? ['dashboard', 'finance', 'hcm', 'procurement', 'inventory', 'users']
-          : role === 'FINANCE' ? ['finance'] : role === 'HR' ? ['hcm'] : ['procurement', 'inventory'],
-        can_manage_users: (role === 'MANAGER'),
-        is_active: true
-      };
-      currentUser = mockUser;
-      if (!systemUsers.some((u) => u.username === username)) {
-        systemUsers.push(mockUser);
-      }
-      localStorage.setItem('kafeina_erp_user', JSON.stringify(currentUser));
-      const overlay = document.getElementById('auth-overlay');
-      if (overlay) overlay.classList.add('hidden');
-      document.getElementById('form-auth-register').reset();
-      applyRolePermissions();
-      renderUsersTable();
-      await triggerRealtimeUpdate('auth_register');
-      if (currentUser.role === 'MANAGER') {
-        switchModule('users');
-      } else {
-        switchModule(currentUser.allowed_modules[0] || 'dashboard');
-      }
-      showToast(`✓ Registrasi berhasil: Selamat datang, ${currentUser.nama_lengkap}!`, 'success');
+      showToast('✗ Registrasi gagal: Tidak dapat terhubung ke server.', 'warning');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -3717,11 +3933,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Quick Login / Switch Role (4 Akun Bawaan)
   window.quickLogin = async (username, password) => {
     showToast(`Mengalihkan ke akun ${username.toUpperCase()}...`, 'info');
-    const rolesMap = {
-      manager: { id_user: 1, nama_lengkap: 'Fikri (Store Manager & Owner)', username: 'manager', role: 'MANAGER', role_name: 'Store Manager & Owner', allowed_modules: ['dashboard', 'finance', 'hcm', 'procurement', 'inventory', 'users'], can_manage_users: true },
-      finance: { id_user: 2, nama_lengkap: 'Staff Finance & Accounting', username: 'finance', role: 'FINANCE', role_name: 'Finance Specialist', allowed_modules: ['finance'], can_manage_users: false },
-      hr: { id_user: 3, nama_lengkap: 'Staff HR & People Operations', username: 'hr', role: 'HR', role_name: 'HR Specialist', allowed_modules: ['hcm'], can_manage_users: false },
-      procurement: { id_user: 4, nama_lengkap: 'Staff Procurement & Purchasing', username: 'procurement', role: 'PROCUREMENT', role_name: 'Procurement Specialist', allowed_modules: ['procurement', 'inventory'], can_manage_users: false }
+    const offlineDefaultAccounts = {
+      manager: { password: 'manager123', user: { id_user: 1, nama_lengkap: 'Fikri (Store Manager & Owner)', username: 'manager', role: 'MANAGER', role_name: 'Store Manager & Owner', allowed_modules: ['dashboard', 'finance', 'hcm', 'procurement', 'inventory', 'users'], can_manage_users: true } },
+      finance: { password: 'finance123', user: { id_user: 2, nama_lengkap: 'Staff Finance & Accounting', username: 'finance', role: 'FINANCE', role_name: 'Finance Specialist', allowed_modules: ['finance'], can_manage_users: false } },
+      hr: { password: 'hr123', user: { id_user: 3, nama_lengkap: 'Staff HR & People Operations', username: 'hr', role: 'HR', role_name: 'HR Specialist', allowed_modules: ['hcm'], can_manage_users: false } },
+      procurement: { password: 'procurement123', user: { id_user: 4, nama_lengkap: 'Staff Procurement & Purchasing', username: 'procurement', role: 'PROCUREMENT', role_name: 'Procurement Specialist', allowed_modules: ['procurement', 'inventory'], can_manage_users: false } }
     };
 
     const lower = String(username).toLowerCase().trim();
@@ -3734,19 +3950,22 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const data = await res.json();
 
-      if (data && data.success && data.data) {
-        await activateUserSession(data.data);
+      if (res.ok && data && data.success && data.data) {
+        await activateUserSession(data.data, data.token || data.data.token || '');
         return;
       }
-    } catch (err) {
-      console.warn('API login request error:', err);
-    }
 
-    // Selalu izinkan akun bawaan masuk secara mulus tanpa terblokir
-    if (rolesMap[lower]) {
-      await activateUserSession(rolesMap[lower]);
-    } else {
-      showToast(`✗ Gagal login: Akun tidak dikenali`, 'warning');
+      showToast(`✗ Gagal login: ${data?.message || 'Username atau password salah!'}`, 'warning');
+      return;
+    } catch (err) {
+      const isNetworkError = err instanceof TypeError;
+      const matched = offlineDefaultAccounts[lower];
+      if (isNetworkError && matched && password === matched.password) {
+        await activateUserSession(matched.user, '');
+        return;
+      }
+      console.warn('API login request error:', err);
+      showToast('✗ Gagal login: Tidak dapat terhubung ke server atau kredensial salah.', 'warning');
     }
   };
 
@@ -3762,6 +3981,8 @@ document.addEventListener('DOMContentLoaded', () => {
   window.handleLogout = () => {
     if (!confirm('Apakah Anda yakin ingin keluar dari sistem Kafeina ERP?')) return;
     localStorage.removeItem('kafeina_erp_user');
+    localStorage.removeItem('kafeina_erp_token');
+    authToken = '';
     currentUser = null;
     const overlay = document.getElementById('auth-overlay');
     if (overlay) overlay.classList.remove('hidden');
@@ -3772,14 +3993,20 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==============================================================
   // 9. INISIALISASI APLIKASI SAAT STARTUP
   // ==============================================================
-  if (!currentUser) {
-    // Tampilkan screen login jika belum login
+  if (!currentUser || !authToken) {
+    // Pastikan sesi lama tanpa token dibersihkan agar pengguna login dengan token valid
+    localStorage.removeItem('kafeina_erp_user');
+    localStorage.removeItem('kafeina_erp_token');
+    currentUser = null;
+    authToken = '';
     const overlay = document.getElementById('auth-overlay');
     if (overlay) overlay.classList.remove('hidden');
   } else {
-    // Jalankan perizinan dan muat modul default
+    // Jalankan perizinan dan muat modul default sesuai role
     applyRolePermissions();
-    loadFinanceData();
+    if (currentUser.allowed_modules && currentUser.allowed_modules.includes('finance')) {
+      loadFinanceData();
+    }
 
     const initialHash = window.location.hash.replace('#', '');
     if (currentUser.allowed_modules && currentUser.allowed_modules.includes(initialHash)) {

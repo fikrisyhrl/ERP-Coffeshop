@@ -4,6 +4,7 @@
 -- ============================================================================
 
 -- 1. BERSIHKAN TABEL LAMA DENGAN AMAN
+DROP TABLE IF EXISTS users CASCADE;
 DROP TABLE IF EXISTS journal_entry_lines CASCADE;
 DROP TABLE IF EXISTS journal_entries CASCADE;
 DROP TABLE IF EXISTS chart_of_accounts CASCADE;
@@ -16,6 +17,20 @@ DROP TABLE IF EXISTS purchase_orders CASCADE;
 DROP TABLE IF EXISTS master_barang CASCADE;
 DROP TABLE IF EXISTS items CASCADE;
 DROP TABLE IF EXISTS suppliers CASCADE;
+
+-- ============================================================================
+-- 1B. TABEL PENGGUNA & HAK AKSES RBAC (users)
+-- ============================================================================
+CREATE TABLE users (
+    id_user SERIAL PRIMARY KEY,
+    nama_lengkap VARCHAR(100) NOT NULL,
+    username VARCHAR(50) NOT NULL UNIQUE,
+    password VARCHAR(255) NOT NULL,
+    role VARCHAR(30) NOT NULL DEFAULT 'MANAGER' CHECK (role IN ('MANAGER', 'FINANCE', 'HR', 'PROCUREMENT')),
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
 
 -- ============================================================================
 -- 2. TABEL SUPPLIER (suppliers)
@@ -36,6 +51,7 @@ CREATE TABLE suppliers (
 -- ============================================================================
 CREATE TABLE master_barang (
     id_barang SERIAL PRIMARY KEY,
+    item_code VARCHAR(30) UNIQUE,
     nama_barang VARCHAR(150) NOT NULL,
     kategori VARCHAR(100) NOT NULL,
     satuan VARCHAR(30) NOT NULL,
@@ -49,6 +65,7 @@ CREATE TABLE master_barang (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE INDEX idx_mb_item_code ON master_barang(item_code);
 CREATE INDEX idx_mb_nama ON master_barang(nama_barang);
 CREATE INDEX idx_mb_kategori ON master_barang(kategori);
 
@@ -226,29 +243,29 @@ ON CONFLICT (id_supplier) DO NOTHING;
 -- ============================================================================
 -- 14. SEED MASTER DATA: BAHAN BAKU & INVENTORY (master_barang)
 -- ============================================================================
-INSERT INTO master_barang (id_barang, nama_barang, kategori, satuan, stok_saat_ini, harga_satuan, batas_safety_stock, supplier_id, quality_grade, stok_reject) VALUES
-(1, 'Arabica Gayo Wine Roasted Beans', 'Coffee Beans', 'gr', 850.000, 350.00, 2000.000, 1, 'GRADE_A', 0.000),
-(2, 'Greenfields Fresh Milk Pasteurized', 'Dairy', 'ml', 3000.000, 28.00, 10000.000, 2, 'GRADE_A', 0.000),
-(3, 'Monin Salted Caramel Syrup 700ml', 'Syrup', 'ml', 450.000, 210.00, 1400.000, 3, 'GRADE_A', 0.000),
-(4, 'Robusta Temanggung Natural Beans', 'Coffee Beans', 'gr', 3200.000, 180.00, 2500.000, 1, 'GRADE_A', 0.000),
-(5, 'Hot Paper Cup 8oz Double Wall + Lid', 'Packaging', 'pcs', 180.000, 1250.00, 500.000, 3, 'GRADE_A', 0.000),
-(6, 'Oatside Barista Blend Oat Milk 1L', 'Dairy', 'ml', 7000.000, 42.00, 6000.000, 2, 'GRADE_A', 0.000)
+INSERT INTO master_barang (id_barang, item_code, nama_barang, kategori, satuan, stok_saat_ini, harga_satuan, batas_safety_stock, supplier_id, quality_grade, stok_reject) VALUES
+(1, 'RM-001', 'Arabica Gayo Wine Roasted Beans', 'Coffee Beans', 'gr', 850.000, 350.00, 2000.000, 1, 'GRADE_A', 0.000),
+(2, 'RM-002', 'Greenfields Fresh Milk Pasteurized', 'Dairy', 'ml', 3000.000, 28.00, 10000.000, 2, 'GRADE_A', 0.000),
+(3, 'RM-003', 'Monin Salted Caramel Syrup 700ml', 'Syrup', 'ml', 450.000, 210.00, 1400.000, 3, 'GRADE_A', 0.000),
+(4, 'RM-004', 'Robusta Temanggung Natural Beans', 'Coffee Beans', 'gr', 3200.000, 180.00, 2500.000, 1, 'GRADE_A', 0.000),
+(5, 'RM-005', 'Hot Paper Cup 8oz Double Wall + Lid', 'Packaging', 'pcs', 180.000, 1250.00, 500.000, 3, 'GRADE_A', 0.000),
+(6, 'RM-006', 'Oatside Barista Blend Oat Milk 1L', 'Dairy', 'ml', 7000.000, 42.00, 6000.000, 2, 'GRADE_A', 0.000)
 ON CONFLICT (id_barang) DO NOTHING;
 
 -- ============================================================================
 -- 15. SEED DATA AWAL: BAGAN AKUN STANDAR KAFEINA (Chart of Accounts)
+-- Konsisten dengan autoSeed.js & accountingService.js
 -- ============================================================================
 INSERT INTO chart_of_accounts (id_akun, kode_akun, nama_akun, tipe_akun, saldo_normal, is_active) VALUES
-(1, '1-1001', 'Kas Kasir Toko (Petty Cash)', 'ASET', 'DEBET', true),
-(2, '1-1020', 'Bank BCA Operasional Bisnis', 'ASET', 'DEBET', true),
-(3, '1-1030', 'Persediaan Bahan Baku & Kopi', 'ASET', 'DEBET', true),
-(4, '2-1001', 'Hutang Dagang / Supplier', 'KEWAJIBAN', 'KREDIT', true),
-(5, '2-1002', 'Hutang Gaji & Upah Karyawan', 'KEWAJIBAN', 'KREDIT', true),
-(6, '3-1001', 'Modal Pemilik Kafeina', 'EKUITAS', 'KREDIT', true),
-(7, '4-1001', 'Pendapatan Penjualan Minuman & Makanan', 'PENDAPATAN', 'KREDIT', true),
-(8, '5-1001', 'Beban Pokok Penjualan (HPP Bahan Baku)', 'BEBAN', 'DEBET', true),
-(9, '6-1001', 'Beban Gaji & Upah Karyawan', 'BEBAN', 'DEBET', true),
-(10, '6-1002', 'Beban Operasional, Listrik & Air', 'BEBAN', 'DEBET', true)
+(1, '1-1001', 'Kas Toko / Kasir', 'ASET', 'DEBET', true),
+(2, '1-1002', 'Bank BCA Operasional', 'ASET', 'DEBET', true),
+(3, '1-1020', 'Persediaan Bahan Baku & Kemasan', 'ASET', 'DEBET', true),
+(4, '2-1001', 'Hutang Usaha / Supplier', 'KEWAJIBAN', 'KREDIT', true),
+(5, '3-1001', 'Modal Pemilik', 'EKUITAS', 'KREDIT', true),
+(6, '4-1001', 'Pendapatan Penjualan Kopi & Makanan', 'PENDAPATAN', 'KREDIT', true),
+(7, '5-1001', 'Beban Pokok Penjualan (HPP Bahan)', 'BEBAN', 'DEBET', true),
+(8, '6-1001', 'Beban Gaji & Upah Karyawan', 'BEBAN', 'DEBET', true),
+(9, '6-1002', 'Beban Operasional Kas Kecil', 'BEBAN', 'DEBET', true)
 ON CONFLICT (id_akun) DO NOTHING;
 
 -- ============================================================================

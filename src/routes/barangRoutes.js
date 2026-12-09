@@ -2,6 +2,10 @@ const express = require('express');
 const router = express.Router();
 const barangController = require('../controllers/barangController');
 const { validateBarangPayload } = require('../middlewares/barangValidator');
+const { authenticate, authorizeRoles } = require('../middlewares/authMiddleware');
+
+// Semua rute barang wajib terautentikasi (MANAGER & PROCUREMENT)
+router.use(authenticate, authorizeRoles('MANAGER', 'PROCUREMENT'));
 
 // GET /api/barang - Ambil semua barang
 router.get('/', barangController.getAllBarang);

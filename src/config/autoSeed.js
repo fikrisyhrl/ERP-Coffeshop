@@ -231,51 +231,13 @@ const autoSeedDatabase = async () => {
       }
     }
 
-    // 6. Departemen, Posisi & Karyawan
-    const deptCount = await Department.count();
-    if (deptCount === 0) {
-      const [deptBar] = await Department.findOrCreate({
-        where: { nama_departemen: 'Bar & Floor' },
-        defaults: { nama_departemen: 'Bar & Floor', deskripsi: 'Operasional Barista & Pelayanan Meja' }
-      });
-      const [deptFinance] = await Department.findOrCreate({
-        where: { nama_departemen: 'Finance & Admin' },
-        defaults: { nama_departemen: 'Finance & Admin', deskripsi: 'Pengelolaan Keuangan & Akuntansi' }
-      });
-
-      const [posisiBarista] = await JobPosition.findOrCreate({
-        where: { nama_jabatan: 'Head Barista' },
-        defaults: {
-          nama_jabatan: 'Head Barista',
-          departemen_id: deptBar.id_departemen,
-          gaji_pokok_standar: 4500000
-        }
-      });
-      const [posisiFinance] = await JobPosition.findOrCreate({
-        where: { nama_jabatan: 'Finance Specialist' },
-        defaults: {
-          nama_jabatan: 'Finance Specialist',
-          departemen_id: deptFinance.id_departemen,
-          gaji_pokok_standar: 5500000
-        }
-      });
-
-      await Employee.findOrCreate({
-        where: { kode_pegawai: 'EMP-001' },
-        defaults: {
-          kode_pegawai: 'EMP-001',
-          nama_lengkap: 'Dimas Pratama',
-          email: 'dimas@kafeinaerp.com',
-          telepon: '081298765432',
-          posisi_id: posisiBarista.id_posisi,
-          status_kerja: 'FULL_TIME',
-          tanggal_masuk: '2025-01-01',
-          gaji_pokok: 4500000,
-          nama_bank: 'BCA',
-          nomor_rekening: '5270123456',
-          is_active: true
-        }
-      });
+    // 6. Departemen, Posisi & Karyawan (12 Karyawan Standar Coffee Shop)
+    const empCount = await Employee.count();
+    if (empCount === 0) {
+      const payrollController = require('../controllers/payrollController');
+      if (typeof payrollController.seedDefaultEmployees === 'function') {
+        await payrollController.seedDefaultEmployees();
+      }
     }
 
     // 7. Purchase Order & Invoices Tagihan Demo

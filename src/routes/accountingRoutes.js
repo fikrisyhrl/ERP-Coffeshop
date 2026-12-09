@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const accountingController = require('../controllers/accountingController');
+const { authenticate, authorizeRoles } = require('../middlewares/authMiddleware');
+
+// Seluruh endpoint Finance & Accounting hanya untuk MANAGER dan FINANCE
+router.use(authenticate, authorizeRoles('MANAGER', 'FINANCE'));
 
 // Inisialisasi & Daftar Chart of Accounts (CRUD)
 router.post('/seed-coa', accountingController.seedCoA);
