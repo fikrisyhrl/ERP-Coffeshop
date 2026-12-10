@@ -35,14 +35,16 @@ const sqliteStoragePath = path.resolve(__dirname, '../../database.sqlite');
 
 // Konfigurasi Pool Khusus Serverless (Vercel) vs Server Standalone
 const poolConfig = {
-  max: isVercel ? 1 : 10,
+  max: isVercel ? 5 : 10,
   min: 0,
-  acquire: isVercel ? 8000 : 30000,
-  idle: isVercel ? 2000 : 10000,
-  evict: isVercel ? 1000 : 2000
+  acquire: isVercel ? 15000 : 30000,
+  idle: isVercel ? 5000 : 10000,
+  evict: isVercel ? 2000 : 2000
 };
 
 let sequelize;
+let resolvedHost = isSqlite ? 'local_file' : (process.env.DB_HOST || 'localhost');
+let resolvedPort = parseInt(process.env.DB_PORT, 10) || (isPostgres ? 5432 : 3306);
 
 if (isSqlite) {
   // Mode 1: SQLite Lokal Persisten (Hanya di Komputer Lokal)
@@ -86,6 +88,8 @@ if (isSqlite) {
         activeDatabaseUrl = urlObj.toString();
         autoConvertedFromDirect = true;
       }
+      resolvedHost = urlObj.hostname;
+      resolvedPort = parseInt(urlObj.port, 10) || 5432;
     } catch (err) {
       console.warn('Format DATABASE_URL tidak valid:', err.message);
     }
@@ -105,6 +109,11 @@ if (isSqlite) {
     autoConvertedFromDirect = true;
   }
 
+  if (!activeDatabaseUrl) {
+    resolvedHost = effectiveHost;
+    resolvedPort = effectivePort;
+  }
+
   if (activeDatabaseUrl) {
     sequelize = new Sequelize(activeDatabaseUrl, {
       dialect: 'postgres',
@@ -115,7 +124,7 @@ if (isSqlite) {
           rejectUnauthorized: false
         },
         keepAlive: true,
-        statement_timeout: isVercel ? 7000 : 30000
+        statement_timeout: isVercel ? 15000 : 30000
       },
       retry: {
         match: [
@@ -149,7 +158,7 @@ if (isSqlite) {
             require: true,
             rejectUnauthorized: false
           },
-          statement_timeout: isVercel ? 7000 : 30000
+          statement_timeout: isVercel ? 15000 : 30000
         },
         logging: process.env.NODE_ENV === 'development' ? console.log : false,
         pool: poolConfig,
@@ -189,8 +198,10 @@ const getDbDiagnostics = () => {
     isPostgres,
     isMysql,
     storage: isSqlite ? sqliteStoragePath : undefined,
-    host: isSqlite ? 'local_file' : process.env.DB_HOST || 'localhost',
-    hasDatabaseUrl: Boolean(process.env.DATABASE_URL)
+    host: resolvedHost,
+    port: isSqlite ? undefined : resolvedPort,
+    hasDatabaseUrl: Boolean(process.env.DATABASE_URL),
+    hasSupabaseRegion: Boolean(process.env.SUPABASE_REGION)
   };
 };
 
